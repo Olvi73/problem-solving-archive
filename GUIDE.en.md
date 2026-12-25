@@ -28,6 +28,14 @@ This is the long-term maintenance specification for the archive. Follow it befor
 - Cross-domain issues (e.g. serial protocol debugging inside a VM) do not need to fit one folder; express them with `category` + `tags` + `products`.
 - For every new case, append one row to the case index table in both root `README.md` and `README.en.md`, including bilingual titles, category, keywords and links.
 
+### Repository Topics Policy
+
+Repository-level Topics describe **the purpose of the whole archive**, not the product of a single case. Use only generic tags so they remain valid as cases from other domains are added:
+
+`troubleshooting`, `knowledge-base`, `documentation`, `problem-solving`, `engineering-notes`, `bilingual`, `ai-friendly`, `debug`, `postmortem`, `tech-notes`
+
+Specific products, versions, symptoms and exact log signatures belong in each case's `title`, `keywords`, `symptoms`, `category`, `tags` and the root case index, to be matched by full-text and code search — **not in repository Topics**.
+
 ---
 
 ## 2. Adding a New Case

@@ -28,6 +28,14 @@
 - 跨领域问题（如虚拟机内的串口协议调试）不必强行归入单一目录，用 `category` + `tags` + `products` 组合表达。
 - 每新增一篇，同步在根目录 `README.md` 与 `README.en.md` 的「案例索引」表追加一行，包含中英标题、分类、关键词与双语链接。
 
+### 仓库 Topics 规范
+
+仓库级 Topics 描述的是**整个归档库的定位**，而不是某篇案例的产品，因此只使用通用标签，避免后续新增其他领域案例时失效：
+
+`troubleshooting`, `knowledge-base`, `documentation`, `problem-solving`, `engineering-notes`, `bilingual`, `ai-friendly`, `debug`, `postmortem`, `tech-notes`
+
+具体产品、版本、症状与精确日志签名写在案例的 `title`、`keywords`、`symptoms`、`category`、`tags` 以及根目录案例索引表中，由全文与代码检索命中，**不放入仓库 Topics**。
+
 ---
 
 ## 2. 新增案例流程
