@@ -1,0 +1,206 @@
+--- a/dndUIX11.cpp
++++ dndUIX11.cpp	2026-12-25 15:27:00.886166477 +0800
+@@ -97,7 +97,10 @@
+       mOrigin(0, 0),
+       mUseUInput(false),
+       mScreenWidth(0),
+-      mScreenHeight(0)
++      mScreenHeight(0),
++      mDropPending(false),
++      mDropWaitId(0),
++      mDropPendingSince(0)
+ {
+    TRACE_CALL();
+ 
+@@ -343,6 +346,11 @@
+    mEffect = DROP_NONE;
+    mInHGDrag = false;
+    mDragCtx = NULL;
++   if (mDropWaitId) {
++      g_source_remove(mDropWaitId);
++      mDropWaitId = 0;
++   }
++   mDropPending = false;
+    RemoveBlock();
+ }
+ 
+@@ -621,20 +629,96 @@
+  *-----------------------------------------------------------------------------
+  */
+ 
++gboolean
++DnDUIX11::DropWaitTimer(gpointer data)
++{
++   return static_cast<DnDUIX11 *>(data)->CheckPendingDrop() ? TRUE : FALSE;
++}
++
++
++bool
++DnDUIX11::CheckPendingDrop()
++{
++   if (!mDropPending) {
++      return false;
++   }
++   Gdk::DragAction action = (Gdk::DragAction)0;
++#ifdef GTK3
++   if (mDragCtx) {
++      action = (Gdk::DragAction)gdk_drag_context_get_selected_action(mDragCtx);
++   }
++#else
++   if (mDragCtx) {
++      action = (Gdk::DragAction)mDragCtx->action;
++   }
++#endif
++   unsigned long waited = GetTimeInMillis() - mDropPendingSince;
++   if (action != 0 || waited > 2000 || !mDragCtx) {
++      g_debug("%s: releasing pending drop, action 0x%x, waited %lu ms\n",
++              __FUNCTION__, (unsigned)action, waited);
++      CompleteSrcDrop();
++      return false;
++   }
++   return true;
++}
++
++
+ void
+-DnDUIX11::OnSrcDrop()
++DnDUIX11::CompleteSrcDrop()
+ {
+-   TRACE_CALL();
+-   OnUpdateDetWnd(true, mOrigin.get_x(), mOrigin.get_y());
++   if (mDropWaitId) {
++      g_source_remove(mDropWaitId);
++      mDropWaitId = 0;
++   }
++   mDropPending = false;
+ 
+    /*
+     * Move the mouse to the saved coordinates, and release the mouse button.
++    * Do not show/raise the detection window here: doing so and warping the
++    * pointer to (2,2) makes the source briefly retarget the Xdnd drop to the
++    * detection window itself instead of the destination file manager window.
+     */
+    SendFakeXEvents(false, true, false, false, true, mMousePosX, mMousePosY);
+    OnUpdateDetWnd(false, 0, 0);
+ }
+ 
+ 
++void
++DnDUIX11::OnSrcDrop()
++{
++   TRACE_CALL();
++
++   /*
++    * GTK file managers (Thunar/PCManFM) respond with XdndStatus willAccept=0
++    * on the first drag_motion, and only send willAccept=1 after their async
++    * URI request completes (which is blocked on vmblock until GET_FILES_DONE).
++    * Releasing the button immediately makes GTK emit XdndLeave instead of
++    * XdndDrop. Wait briefly for the target's acceptance before releasing.
++    */
++   Gdk::DragAction action = (Gdk::DragAction)0;
++#ifdef GTK3
++   if (mDragCtx) {
++      action = (Gdk::DragAction)gdk_drag_context_get_selected_action(mDragCtx);
++   }
++#else
++   if (mDragCtx) {
++      action = (Gdk::DragAction)mDragCtx->action;
++   }
++#endif
++   if (action == 0 && mDragCtx &&
++       mHGGetFileStatus == DND_FILE_TRANSFER_IN_PROGRESS &&
++       mDropWaitId == 0) {
++      mDropPending = true;
++      mDropPendingSince = GetTimeInMillis();
++      mDropWaitId = g_timeout_add(20, &DnDUIX11::DropWaitTimer, this);
++      g_debug("%s: waiting for target XdndStatus accept before releasing button\n",
++              __FUNCTION__);
++      return;
++   }
++   CompleteSrcDrop();
++}
++
++
+ /*
+  *-----------------------------------------------------------------------------
+  *
+@@ -834,7 +918,17 @@
+       effect = ToDropEffect((Gdk::DragAction)(mDragCtx->action));
+ #else
+       effect = ToDropEffect((Gdk::DragAction)(gdk_drag_context_get_selected_action(mDragCtx)));
++      g_debug("%s: x=%d y=%d mDragCtx %p selected_action 0x%x effect 0x%x mEffect 0x%x mInHGDrag %d mGHDnDInProgress %d\n",
++              __FUNCTION__, x, y, mDragCtx,
++              (unsigned)gdk_drag_context_get_selected_action(mDragCtx),
++              (unsigned)effect, (unsigned)mEffect, mInHGDrag, mGHDnDInProgress);
+ #endif
++      if (effect == DROP_UNKNOWN &&
++          mHGGetFileStatus == DND_FILE_TRANSFER_IN_PROGRESS) {
++         g_debug("%s: ignoring transient DROP_UNKNOWN during HG file transfer\n",
++                 __FUNCTION__);
++         return;
++      }
+       if (effect != mEffect) {
+          mEffect = effect;
+          g_debug("%s: Updating feedback\n", __FUNCTION__);
+@@ -1031,8 +1125,12 @@
+     * See http://bugzilla.eng.vmware.com/show_bug.cgi?id=528320
+     */
+    if (!mDragCtx || dc->gobj() != mDragCtx) {
+-      g_debug("%s: calling drag_finish\n", __FUNCTION__);
+-      dc->drag_finish(true, false, time);
++      if (mInHGDrag) {
++         g_debug("%s: skipping drag_finish during active HG drag\n", __FUNCTION__);
++      } else {
++         g_debug("%s: calling drag_finish\n", __FUNCTION__);
++         dc->drag_finish(true, false, time);
++      }
+    }
+ }
+ 
+--- a/dndGuestBase/dndUIX11.h
+
++++ b/dndGuestBase/dndUIX11.h
+
+@@ -92,6 +92,9 @@
+
+     */
+
+    void OnSrcDragBegin(const CPClipboard *clip, std::string stagingDir);
+
+    void OnSrcDrop();
+
++   void CompleteSrcDrop();
+
++   static gboolean DropWaitTimer(gpointer data);
+
++   bool CheckPendingDrop();
+
+ 
+
+    /*
+
+     * Called when HG Dnd is completed.
+
+@@ -234,6 +237,11 @@
+
+    bool mUseUInput;
+
+    int mScreenWidth;
+
+    int mScreenHeight;
+
++
+
++   /* Delay fake button release until target accepts Xdnd drop. */
+
++   bool mDropPending;
+
++   guint mDropWaitId;
+
++   unsigned long mDropPendingSince;
+
+ };
+
+ 
+
+ #endif // __DND_UI_X11_H__
